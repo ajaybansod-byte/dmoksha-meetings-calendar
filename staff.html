@@ -1339,6 +1339,9 @@ function ExpenseForm({ staff, date, row, onClose, onSaved }) {
   const [busy, setBusy] = useState(false); const [err, setErr] = useState(null);
   // Own bike (18 Nov 2026): km each way x BIKE_RATE, no bill. Offered to staff marked uses_bike, and always to operations.
   const canBike = !!(staff.uses_bike || staff.submitted_by);
+  // No travel cost: operations, and support staff who went along with a colleague (e.g. Satyaprakash with Rakesh) — 30 Nov 2026.
+  const canNone = !!(staff.submitted_by || staff.role === "support");
+  const modes = [["cab", "🚕 Cab / Rapido / auto"], ...(canBike ? [["bike", "🏍 Own bike"]] : []), ...(canNone ? [["none", staff.submitted_by ? "🚫 No travel cost" : "🤝 Went with a colleague"]] : [])];
   const [mode, setMode] = useState("cab");
   const [kmTo, setKmTo] = useState(""); const [kmBack, setKmBack] = useState("");
   const bike = mode === "bike";
@@ -1356,7 +1359,7 @@ function ExpenseForm({ staff, date, row, onClose, onSaved }) {
     e.preventDefault(); setErr(null);
     const a = none ? 0 : bike ? bikeTo : Number(fareTo), b = none ? 0 : bike ? bikeBack : Number(fareBack);
     if (none) {
-      if (!note.trim()) { setErr("Write why there is no travel cost (e.g. went with the designer)."); return; }
+      if (!note.trim()) { setErr(staff.submitted_by ? "Write why there is no travel cost (e.g. went with the designer)." : "Write who you travelled with (e.g. went with Rakesh on his bike)."); return; }
     } else if (bike) {
       if (!(Number(kmTo) > 0) && !(Number(kmBack) > 0)) { setErr("Enter the kilometres travelled."); return; }
       if (Number(kmTo) > 150 || Number(kmBack) > 150) { setErr("That is more than 150 km one way — please check the kilometres."); return; }
@@ -1376,7 +1379,7 @@ function ExpenseForm({ staff, date, row, onClose, onSaved }) {
         meeting_id: row.kind === "meeting" ? row.id : null, visit_id: row.kind === "visit" ? row.id : null,
         customer_name: row.customerName || row.customer, fare_to: a || 0, invoice_to_path: pTo[0] || null, invoice_to_paths: pTo, fare_back: b || 0, invoice_back_path: pBack[0] || null, invoice_back_paths: pBack,
         payment_method: none ? "Petty cash" : method, note: note || null, submitted_by: staff.submitted_by || null,
-        ...(none ? { review_status: "approved", reviewed_by: staff.submitted_by, reviewed_at: new Date().toISOString() } : {}),
+        ...(none ? { review_status: "approved", reviewed_by: staff.submitted_by || "Auto — no travel cost", reviewed_at: new Date().toISOString() } : {}),
         travel_mode: none ? "none" : bike ? "bike" : "cab", km_to: bike ? (Number(kmTo) || 0) : null, km_back: bike ? (Number(kmBack) || 0) : null, rate_per_km: bike ? BIKE_RATE : null,
       });
       if (error) throw new Error(error.message);
@@ -1392,10 +1395,10 @@ function ExpenseForm({ staff, date, row, onClose, onSaved }) {
         </div>
         {err && <div className="mx-4 mt-3 p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm">{err}</div>}
         <div className="p-4 space-y-5">
-          {canBike && <div>
+          {modes.length > 1 && <div>
             <div className="text-xs uppercase tracking-wider text-gray-500 font-semibold mb-2">Travelled by</div>
-            <div className={`grid gap-2 ${staff.submitted_by ? "grid-cols-3" : "grid-cols-2"}`}>
-              {[["cab", "🚕 Cab / Rapido / auto"], ["bike", "🏍 Own bike"], ...(staff.submitted_by ? [["none", "🚫 No travel cost"]] : [])].map(([k, l]) => <button type="button" key={k} onClick={() => setMode(k)} className={`py-3 rounded-lg border text-sm font-semibold ${mode === k ? "bg-gray-900 text-white border-gray-900" : "bg-white text-gray-700 border-gray-300"}`}>{l}</button>)}
+            <div className={`grid gap-2 ${modes.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
+              {modes.map(([k, l]) => <button type="button" key={k} onClick={() => setMode(k)} className={`py-3 rounded-lg border text-sm font-semibold ${mode === k ? "bg-gray-900 text-white border-gray-900" : "bg-white text-gray-700 border-gray-300"}`}>{l}</button>)}
             </div>
           </div>}
           {bike && <div className="space-y-3">
@@ -1407,7 +1410,7 @@ function ExpenseForm({ staff, date, row, onClose, onSaved }) {
               {Number(kmBack) > 0 && <span className="text-xs text-gray-600">{kmBack} km × ₹{BIKE_RATE} = <b>{inr(bikeBack)}</b></span>}</label>
             <div className="text-xs text-gray-500">Bike travel is paid at ₹{BIKE_RATE} per km. No bill needed.</div>
           </div>}
-          {none && <div className="text-sm text-gray-700 bg-amber-50 border border-amber-200 rounded-lg p-3">No cost will be recorded for this visit, and it will leave Bills pending. Write the reason below.</div>}
+          {none && <div className="text-sm text-gray-700 bg-amber-50 border border-amber-200 rounded-lg p-3">{staff.submitted_by ? "No cost will be recorded for this visit, and it will leave Bills pending. Write the reason below." : "Nothing will be paid to you for this visit — your colleague claims the travel. Write who you went with below."}</div>}
           {!bike && !none && <>
           <div className="space-y-2">
             <label className="block"><span className="text-xs uppercase tracking-wider text-gray-500 font-semibold">Fare — office to customer (₹)</span>
@@ -1427,7 +1430,7 @@ function ExpenseForm({ staff, date, row, onClose, onSaved }) {
             </div>
           </div>
           <label className="block"><span className="text-xs uppercase tracking-wider text-gray-500 font-semibold">{none ? "Reason (required)" : "Note (optional)"}</span>
-            <input value={note} onChange={e => setNote(e.target.value)} placeholder={none ? "e.g. went with the designer in her cab" : ""} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-3 text-base" /></label>
+            <input value={note} onChange={e => setNote(e.target.value)} placeholder={none ? (staff.submitted_by ? "e.g. went with the designer in her cab" : "e.g. went with Rakesh on his bike") : ""} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-3 text-base" /></label>
           <div className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg p-3">Total: <b>{inr(none ? 0 : bike ? bikeTo + bikeBack : (Number(fareTo)||0) + (Number(fareBack)||0))}</b>{bike ? ` · ${(Number(kmTo) || 0) + (Number(kmBack) || 0)} km by bike` : ""}{none ? " · no travel cost" : ` · ${method}`}</div>
         </div>
         <div className="sticky bottom-0 bg-white border-t border-gray-200 p-4 pb-safe">
