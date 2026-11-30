@@ -1886,7 +1886,7 @@ function FieldTeamView({ city, user }) {
       const st = await supabase.from("staff").select("*").eq("city", city).order("role").order("name");
       if (!alive) return;
       if (st.error) { setErr(st.error.message); return; }
-      const list = (st.data || []).filter(s => s.active !== false && !["factory", "ops"].includes(s.role)); setStaff(list);
+      const list = (st.data || []).filter(s => s.active !== false && s.role !== "factory"); setStaff(list);   // ops (Amit) included: bills he paid are owed to him
       const ids = list.map(s => s.id); if (!ids.length) { setExps([]); setJobs([]); setAdvs([]); return; }
       const [e, j, a, eAll] = await Promise.all([
         supabase.from("travel_expenses").select("*").in("staff_id", ids).gte("expense_date", from).lte("expense_date", to).order("expense_date", { ascending: false }).order("created_at", { ascending: false }),
@@ -1947,7 +1947,7 @@ function FieldTeamView({ city, user }) {
   });
 
   const exportExpenses = () => downloadCSV(`dmoksha_expenses_${city.toLowerCase()}_${from}_to_${to}.csv`, ex, [
-    { label: "Date", get: e => e.expense_date }, { label: "Staff", get: e => e.staff_name }, { label: "Customer", get: e => e.customer_name },
+    { label: "Date", get: e => e.expense_date }, { label: "Staff (to reimburse)", get: e => e.staff_name }, { label: "Trip by", get: e => e.travelled_by || e.staff_name }, { label: "Customer", get: e => e.customer_name },
     { label: "Fare to", get: e => e.fare_to }, { label: "Fare back", get: e => e.fare_back }, { label: "Total", get: e => expTotal(e) },
     { label: "Paid using", get: e => e.payment_method }, { label: "Travel mode", get: e => ({ bike: "Bike", mixed: "Bike + Rapido", none: "No travel cost" })[e.travel_mode] || "Cab" }, { label: "Km to", get: e => e.km_to ?? "" }, { label: "Km back", get: e => e.km_back ?? "" },
     { label: "Note", get: e => e.note }, { label: "Review", get: e => e.review_status || "pending" },
@@ -2028,7 +2028,7 @@ function FieldTeamView({ city, user }) {
                   return (
                     <tr key={e.id} className="border-b border-gray-100 last:border-0 align-top">
                       <td className="px-3 py-2 whitespace-nowrap">{fmtD(e.expense_date)}</td>
-                      <td className="px-3 py-2 whitespace-nowrap font-medium">{e.staff_name}</td>
+                      <td className="px-3 py-2 whitespace-nowrap font-medium">{e.staff_name}{e.travelled_by && <div className="text-[11px] font-normal text-gray-500">for {e.travelled_by}'s trip</div>}</td>
                       <td className="px-3 py-2">{e.customer_name || "—"}{e.note && <div className="text-xs text-gray-500 mt-0.5 max-w-xs">{e.note}</div>}</td>
                       <td className="px-3 py-2 whitespace-nowrap">{inrA(e.fare_to)}{e.km_to != null && <div className="text-[11px] text-gray-600">🏍 {Number(e.km_to)} km</div>}<div className="mt-1"><Thumbs paths={expPaths(e, "to")} /></div></td>
                       <td className="px-3 py-2 whitespace-nowrap">{inrA(e.fare_back)}{e.km_back != null && <div className="text-[11px] text-gray-600">🏍 {Number(e.km_back)} km</div>}<div className="mt-1"><Thumbs paths={expPaths(e, "back")} /></div></td>
@@ -2232,7 +2232,7 @@ function AccountsApp({ user }) {
                         <tbody>{g.bills.map(r => (
                           <tr key={r.id} className="border-t border-gray-100 align-top">
                             <td className="px-3 py-2 whitespace-nowrap">{fmtD(r.expense_date)}</td>
-                            <td className="px-3 py-2">{r.customer_name || "—"}{r.note && <div className="text-xs text-gray-500">{r.note}</div>}</td>
+                            <td className="px-3 py-2">{r.customer_name || "—"}{r.travelled_by && <div className="text-xs text-gray-600">{r.travelled_by}'s trip</div>}{r.note && <div className="text-xs text-gray-500">{r.note}</div>}</td>
                             <td className="px-3 py-2">{inrA(r.fare_to)}{r.km_to != null && <div className="text-[11px] text-gray-600">🏍 {Number(r.km_to)} km</div>}<div className="mt-1"><Thumbs paths={expPaths(r, "to")} /></div></td>
                             <td className="px-3 py-2">{inrA(r.fare_back)}{r.km_back != null && <div className="text-[11px] text-gray-600">🏍 {Number(r.km_back)} km</div>}<div className="mt-1"><Thumbs paths={expPaths(r, "back")} /></div></td>
                             <td className="px-3 py-2 font-semibold">{inrA(expTotal(r))}</td>
@@ -2264,7 +2264,7 @@ function AccountsApp({ user }) {
                   {paid.map(r => (
                     <tr key={r.id} className="border-b border-gray-100 last:border-0">
                       <td className="px-3 py-2 whitespace-nowrap">{fmtD(r.paid_on)}</td><td className="px-3 py-2 font-mono text-xs">{r.payment_ref || "—"}</td>
-                      <td className="px-3 py-2">{r.staff_name}</td><td className="px-3 py-2 whitespace-nowrap">{fmtD(r.expense_date)}</td>
+                      <td className="px-3 py-2">{r.staff_name}{r.travelled_by && <div className="text-xs text-gray-500">for {r.travelled_by}</div>}</td><td className="px-3 py-2 whitespace-nowrap">{fmtD(r.expense_date)}</td>
                       <td className="px-3 py-2">{r.customer_name || "—"}</td><td className="px-3 py-2 font-semibold">{inrA(expTotal(r))}</td>
                       <td className="px-3 py-2 text-xs text-gray-500">{r.paid_by}</td>
                       <td className="px-3 py-2"><button onClick={async () => {
@@ -2712,7 +2712,7 @@ function InstallationCard({ c, data, edit, city, onOutcome, onOpenCase, onSchedu
                     <div className="text-[10px] uppercase tracking-wider text-gray-500">Travel bill (staff, petty cash)</div>
                     {bills.length ? bills.map(b => (
                       <div key={b.id} className="flex flex-wrap items-center gap-2 mt-0.5">
-                        <span className="font-semibold">{inrA(expTotal(b))}</span><span className="text-xs text-gray-600">{b.km_to != null || b.km_back != null ? `🏍 ${Number(b.km_to || 0) + Number(b.km_back || 0)} km · ` : ""}{b.staff_name} · {b.payment_method}</span>
+                        <span className="font-semibold">{inrA(expTotal(b))}</span><span className="text-xs text-gray-600">{b.km_to != null || b.km_back != null ? `🏍 ${Number(b.km_to || 0) + Number(b.km_back || 0)} km · ` : ""}{b.travelled_by ? `${b.travelled_by}'s trip · paid by ${b.staff_name}` : b.staff_name} · {b.payment_method}</span>
                         <span className={`text-[10px] font-semibold rounded px-1.5 py-0.5 ${(REVIEW_UI[b.review_status || "pending"] || REVIEW_UI.pending)[1]}`}>{(REVIEW_UI[b.review_status || "pending"] || REVIEW_UI.pending)[0]}</span>
                         <Thumbs paths={[...expPaths(b, "to"), ...expPaths(b, "back")]} />
                       </div>
