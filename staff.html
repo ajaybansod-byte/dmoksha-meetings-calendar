@@ -278,7 +278,7 @@ function DayList({ staff, date, section, refreshKey, onChanged }) {
                   {done ? "View job sheet" : jc ? `Continue job sheet${prog ? ` · ${prog} ticked` : ""}` : "Open job sheet"}
                 </button>
               )}
-              {hasExpense(r)
+              {(r.kind === "meeting" || r.visit === "Meeting") && staff.role !== "designer" ? <div className="text-xs text-gray-500">Meeting travel is claimed by the designer.</div> : hasExpense(r)
                 ? <div className="text-sm text-green-700 font-medium">✓ Travel expense submitted</div>
                 : <button onClick={() => setOpen(r)} className={`w-full py-2.5 rounded-lg text-sm font-semibold ${section === "meetings" ? "bg-blue-600 text-white" : "bg-blue-50 text-blue-700 border border-blue-200"}`}>Add travel expense</button>}
             </div>
@@ -1446,11 +1446,15 @@ function usePendingBills(staff, refreshKey) {
     (async () => {
       const today = toISO(new Date());
       const first = today.slice(0, 8) + "01";
+      // Meeting travel is paid by the DESIGNER only; support staff claim travel for field visits only (Ajay 30 Nov 2026).
+      const isDesigner = staff.role === "designer";
       const [m, v, e] = await Promise.all([
-        supabase.from("designer_meetings").select("id,meeting_date,timing_from,timing,customer_name,client_id,address,area,visit_type,status,meeting_type")
-          .gte("meeting_date", first).lte("meeting_date", today).is("deleted_at", null).or(`designer_name.eq.${staff.name},support_name.eq.${staff.name}`),
-        supabase.from("field_visits").select("id,visit_date,timing,customer_name,client_id,address,visit_type")
-          .gte("visit_date", first).lte("visit_date", today).is("deleted_at", null).or(`stylist.eq.${staff.name},support_name.eq.${staff.name}`),
+        isDesigner ? supabase.from("designer_meetings").select("id,meeting_date,timing_from,timing,customer_name,client_id,address,area,visit_type,status,meeting_type")
+          .gte("meeting_date", first).lte("meeting_date", today).is("deleted_at", null).eq("designer_name", staff.name) : Promise.resolve({ data: [] }),
+        isDesigner ? supabase.from("field_visits").select("id,visit_date,timing,customer_name,client_id,address,visit_type")
+          .gte("visit_date", first).lte("visit_date", today).is("deleted_at", null).eq("stylist", staff.name).eq("visit_type", "Meeting")
+          : supabase.from("field_visits").select("id,visit_date,timing,customer_name,client_id,address,visit_type")
+          .gte("visit_date", first).lte("visit_date", today).is("deleted_at", null).eq("support_name", staff.name).neq("visit_type", "Meeting"),
         supabase.from("travel_expenses").select("meeting_id,visit_id").eq("staff_id", staff.id).gte("expense_date", first),
       ]);
       if (!alive) return;
@@ -1504,7 +1508,7 @@ function MyExpenses({ staff, refreshKey, onChanged }) {
       </div>
       {view === "pending" && (
         <div>
-          <div className="text-xs text-gray-500 mb-2">Meetings and visits from this month with no travel bill attached. Office visits are not included.</div>
+          <div className="text-xs text-gray-500 mb-2">{staff.role === "designer" ? "Your meetings from this month with no travel bill attached. Office visits are not included." : "Installations, collections, measurements and other field visits from this month with no travel bill attached. Meeting travel is claimed by the designer."}</div>
           {pending === null && <Center><Spinner /></Center>}
           {pending && pending.length === 0 && <div className="text-center text-green-700 py-12">✓ All bills for this month are attached.</div>}
           <div className="space-y-3">
