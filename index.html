@@ -1912,8 +1912,12 @@ function FieldTeamView({ city, user }) {
     setAllExpForBal(xs => xs.map(x => x.id === e.id ? { ...x, review_status: status } : x));
   };
 
+  // AI check (1 Dec 2026): bills the AI flagged can only be approved by Sarfaraz or a founder (also enforced in the database).
+  const canFlag = !!user && (user.role === "founder" || String(user.email || "").toLowerCase() === "sarfaraz.shaikh@dmoksha.com");
+  const aiRead = (e) => { const r = e.ai_result || {}; const sum = (a) => (a || []).reduce((t, x) => t + (Number(x.amount) || 0), 0);
+    return ["to", "back"].filter(k => r[k]).map(k => `${k === "to" ? "To" : "Back"}: invoice ₹${sum(r[k].invoices)} · paid ₹${sum(r[k].payments)}`).join(" | "); };
   const approveAll = async (list) => {
-    const pend = list.filter(e => (e.review_status || "pending") === "pending");
+    const pend = list.filter(e => (e.review_status || "pending") === "pending" && e.ai_status !== "flagged" && e.ai_status !== "checking");
     if (!pend.length) return;
     const total = pend.reduce((t, e) => t + expTotal(e), 0);
     if (!confirm(`Approve ${pend.length} pending bill${pend.length === 1 ? "" : "s"} worth ${inrA(total)}?`)) return;
@@ -1929,7 +1933,7 @@ function FieldTeamView({ city, user }) {
   const inputCls = "bg-white border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-blue-500";
   const th = "px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-gray-600 whitespace-nowrap";
 
-  const ex = (exps || []).filter(byWho).filter(e => revFilter === "all" || (e.review_status || "pending") === revFilter);
+  const ex = (exps || []).filter(byWho).filter(e => revFilter === "all" || (revFilter === "aicheck" ? (e.ai_status === "flagged" && (e.review_status || "pending") === "pending") : (e.review_status || "pending") === revFilter));
   const jb = (jobs || []).filter(byWho);
   const ad = (advs || []).filter(byWho);
 
@@ -2009,10 +2013,10 @@ function FieldTeamView({ city, user }) {
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex gap-1 p-1 bg-gray-100 rounded-lg text-sm">
-              {["all", "pending", "approved", "rejected"].map(k => <button key={k} onClick={() => setRevFilter(k)} className={`px-3 py-1.5 rounded-md capitalize ${revFilter === k ? "bg-white shadow font-semibold text-gray-900" : "text-gray-600"}`}>{k}</button>)}
+              {["all", "pending", "approved", "rejected", "aicheck"].map(k => <button key={k} onClick={() => setRevFilter(k)} className={`px-3 py-1.5 rounded-md capitalize ${revFilter === k ? "bg-white shadow font-semibold text-gray-900" : k === "aicheck" ? "text-amber-700" : "text-gray-600"}`}>{k === "aicheck" ? `⚠ AI flagged (${(exps || []).filter(byWho).filter(e => e.ai_status === "flagged" && (e.review_status || "pending") === "pending").length})` : k}</button>)}
             </div>
             <div className="flex gap-2">
-              {(() => { const n = ex.filter(e => (e.review_status || "pending") === "pending").length; return (
+              {(() => { const n = ex.filter(e => (e.review_status || "pending") === "pending" && e.ai_status !== "flagged" && e.ai_status !== "checking").length; return (
                 <button onClick={() => approveAll(ex)} disabled={!n} className="px-4 py-2 rounded-md bg-green-600 hover:bg-green-700 text-white text-sm font-semibold disabled:opacity-40">✓ Approve all pending{n ? ` (${n})` : ""}</button>); })()}
               <button onClick={exportExpenses} disabled={!ex.length} className="px-4 py-2 rounded-md bg-blue-600 text-white text-sm font-semibold disabled:opacity-50">Download CSV</button>
             </div>
@@ -2030,8 +2034,8 @@ function FieldTeamView({ city, user }) {
                       <td className="px-3 py-2 whitespace-nowrap">{fmtD(e.expense_date)}</td>
                       <td className="px-3 py-2 whitespace-nowrap font-medium">{e.staff_name}{e.travelled_by && <div className="text-[11px] font-normal text-gray-500">for {e.travelled_by}'s trip</div>}</td>
                       <td className="px-3 py-2">{e.customer_name || "—"}{e.note && <div className="text-xs text-gray-500 mt-0.5 max-w-xs">{e.note}</div>}</td>
-                      <td className="px-3 py-2 whitespace-nowrap">{inrA(e.fare_to)}{e.km_to != null && <div className="text-[11px] text-gray-600">🏍 {Number(e.km_to)} km</div>}<div className="mt-1"><Thumbs paths={expPaths(e, "to")} /></div></td>
-                      <td className="px-3 py-2 whitespace-nowrap">{inrA(e.fare_back)}{e.km_back != null && <div className="text-[11px] text-gray-600">🏍 {Number(e.km_back)} km</div>}<div className="mt-1"><Thumbs paths={expPaths(e, "back")} /></div></td>
+                      <td className="px-3 py-2 whitespace-nowrap">{inrA(e.fare_to)}{e.km_to != null && <div className="text-[11px] text-gray-600">🏍 {Number(e.km_to)} km</div>}<div className="mt-1"><Thumbs paths={expPaths(e, "to")} /></div>{(e.pay_to_paths || []).length > 0 && <div className="mt-1 flex items-center gap-1"><span className="text-[10px] text-gray-500">💳</span><Thumbs paths={e.pay_to_paths} /></div>}</td>
+                      <td className="px-3 py-2 whitespace-nowrap">{inrA(e.fare_back)}{e.km_back != null && <div className="text-[11px] text-gray-600">🏍 {Number(e.km_back)} km</div>}<div className="mt-1"><Thumbs paths={expPaths(e, "back")} /></div>{(e.pay_back_paths || []).length > 0 && <div className="mt-1 flex items-center gap-1"><span className="text-[10px] text-gray-500">💳</span><Thumbs paths={e.pay_back_paths} /></div>}</td>
                       <td className="px-3 py-2 font-semibold whitespace-nowrap">{inrA(expTotal(e))}</td>
                       <td className="px-3 py-2 whitespace-nowrap">{e.payment_method}</td>
                       <td className="px-3 py-2 text-xs text-gray-500 whitespace-nowrap">{e.travel_mode === "none" ? "No travel cost" : e.travel_mode === "bike" ? `Bike · ₹${Number(e.rate_per_km || 10)}/km · no bill` : e.travel_mode === "mixed" ? `Bike leg ₹${Number(e.rate_per_km || 10)}/km + ${expPaths(e, "to").length + expPaths(e, "back").length} image(s)` : `${expPaths(e, "to").length + expPaths(e, "back").length} image(s)`}</td>
@@ -2039,8 +2043,12 @@ function FieldTeamView({ city, user }) {
                         <span className={`text-[11px] font-semibold rounded px-1.5 py-0.5 ${ui[1]}`}>{ui[0]}</span>
                         {e.reviewed_by && <div className="text-[11px] text-gray-500 mt-0.5">{e.reviewed_by}{e.review_note ? ` — ${e.review_note}` : ""}</div>}
                         {e.paid_on && <div className="text-[11px] font-semibold text-green-700 mt-0.5">Paid {fmtD(e.paid_on)}{e.payment_ref ? ` · ${e.payment_ref}` : ""}</div>}
+                        {e.ai_status === "verified" && <div className="text-[11px] font-semibold text-green-700 mt-0.5">🤖 AI verified{aiRead(e) ? ` · ${aiRead(e)}` : ""}</div>}
+                        {e.ai_status === "checking" && <div className="text-[11px] text-blue-700 mt-0.5">🤖 AI checking…</div>}
+                        {e.ai_status === "flagged" && <div className="text-[11px] text-amber-800 mt-0.5 max-w-[240px] whitespace-normal">⚠ {e.ai_reason || "Flagged by AI"}{aiRead(e) ? <div className="text-gray-600">{aiRead(e)}</div> : null}</div>}
                         <div className="flex gap-2 mt-1">
-                          {rs !== "approved" && <button onClick={() => review(e, "approved")} className="text-xs font-semibold text-green-700 hover:underline">Approve</button>}
+                          {rs !== "approved" && (e.ai_status === "flagged" && !canFlag ? <span className="text-[11px] text-gray-500">Sarfaraz / founder to approve</span>
+                            : <button onClick={() => review(e, "approved")} className="text-xs font-semibold text-green-700 hover:underline">Approve</button>)}
                           {rs !== "rejected" && <button onClick={() => review(e, "rejected")} className="text-xs font-semibold text-red-600 hover:underline">Reject</button>}
                           {rs !== "pending" && <button onClick={() => review(e, "pending")} className="text-xs text-gray-500 hover:underline">Undo</button>}
                         </div>

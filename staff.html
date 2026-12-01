@@ -1336,6 +1336,11 @@ function ExpenseForm({ staff, date, row, onClose, onSaved }) {
   const [fareBack, setFareBack] = useState(""); const [filesBack, setFilesBack] = useState([]);
   const [method, setMethod] = useState("UPI"); const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false); const [err, setErr] = useState(null);
+  // AI check (1 Dec 2026): designers attach the Rapido invoice AND the UPI payment screenshot per trip; the
+  // verify-travel-bill function compares them and auto-approves a match, else it goes to Sarfaraz / founders.
+  const aiCheck = staff.role === "designer" && !staff.submitted_by;
+  const [payTo, setPayTo] = useState([]); const [payBack, setPayBack] = useState([]);
+  const [checked, setChecked] = useState(null);   // { status, reason } after the AI check
   // Own bike (18 Nov 2026): km x BIKE_RATE, no bill. Chosen PER LEG (30 Nov 2026) — e.g. Rapido to the customer,
   // own bike back. Offered to staff marked uses_bike (Rakesh, Satyaprakash) and always to operations.
   const canBike = !!(staff.uses_bike || staff.submitted_by);
@@ -1369,14 +1374,21 @@ function ExpenseForm({ staff, date, row, onClose, onSaved }) {
       if ((legTo === "bike" && Number(kmTo) > 150) || (legBack === "bike" && Number(kmBack) > 150)) { setErr("That is more than 150 km one way — please check the kilometres."); return; }
       if (legTo === "cab" && Number(fareTo) > 0 && filesTo.length === 0) { setErr("Attach the invoice for the trip to the customer."); return; }
       if (legBack === "cab" && Number(fareBack) > 0 && filesBack.length === 0) { setErr("Attach the invoice for the return trip."); return; }
+      if (aiCheck && method === "UPI") {
+        if (legTo === "cab" && Number(fareTo) > 0 && payTo.length === 0) { setErr("Attach the Google Pay / UPI payment screenshot for the trip to the customer."); return; }
+        if (legBack === "cab" && Number(fareBack) > 0 && payBack.length === 0) { setErr("Attach the Google Pay / UPI payment screenshot for the return trip."); return; }
+      }
     }
     setBusy(true);
     try {
       const pTo = [], pBack = [];
       if (!none && legTo === "cab") for (const f of filesTo) pTo.push(await upload(f, "to"));
       if (!none && legBack === "cab") for (const f of filesBack) pBack.push(await upload(f, "back"));
+      const qTo = [], qBack = [];
+      if (aiCheck && !none && legTo === "cab" && method === "UPI") for (const f of payTo) qTo.push(await upload(f, "payto"));
+      if (aiCheck && !none && legBack === "cab" && method === "UPI") for (const f of payBack) qBack.push(await upload(f, "payback"));
       const mode = none ? "none" : anyBike && anyCab ? "mixed" : anyBike ? "bike" : "cab";
-      const { error } = await supabase.from("travel_expenses").insert({
+      const { data: saved, error } = await supabase.from("travel_expenses").insert({
         staff_id: staff.id, staff_name: staff.name, expense_date: date, city: staff.city,
         meeting_id: row.kind === "meeting" ? row.id : null, visit_id: row.kind === "visit" ? row.id : null,
         customer_name: row.customerName || row.customer, fare_to: amtTo, invoice_to_path: pTo[0] || null, invoice_to_paths: pTo, fare_back: amtBack, invoice_back_path: pBack[0] || null, invoice_back_paths: pBack,
@@ -1385,8 +1397,16 @@ function ExpenseForm({ staff, date, row, onClose, onSaved }) {
         travel_mode: mode,
         km_to: !none && legTo === "bike" && usedTo ? Number(kmTo) : null, km_back: !none && legBack === "bike" && usedBack ? Number(kmBack) : null,
         rate_per_km: anyBike && !none ? BIKE_RATE : null,
-      });
+        ...(aiCheck && !none ? { pay_to_paths: qTo, pay_back_paths: qBack, ai_status: "checking" } : {}),
+      }).select("id").single();
       if (error) throw new Error(error.message);
+      if (aiCheck && !none) {
+        setChecked({ status: "checking" });
+        const { data: res, error: fe } = await supabase.functions.invoke("verify-travel-bill", { body: { id: saved.id } });
+        setChecked(fe || !res || !res.status ? { status: "flagged", reason: "The check could not run — Sarfaraz will check it" } : res);
+        setBusy(false);
+        return;
+      }
       onSaved();
     } catch (ex) { setErr(ex.message); setBusy(false); }
   };
@@ -1394,7 +1414,7 @@ function ExpenseForm({ staff, date, row, onClose, onSaved }) {
     <div className="grid grid-cols-2 gap-2 mb-2">
       {[["cab", "🚕 Rapido / cab / auto"], ["bike", "🏍 Own bike"]].map(([k, l]) => <button type="button" key={k} onClick={() => set(k)} className={`py-2.5 rounded-lg border text-sm font-semibold ${val === k ? "bg-gray-900 text-white border-gray-900" : "bg-white text-gray-700 border-gray-300"}`}>{l}</button>)}
     </div>);
-  const leg = (title, mode, setMode, km, setKm, bikeAmt, fare, setFare, files, setFiles, invLabel) => (
+  const leg = (title, mode, setMode, km, setKm, bikeAmt, fare, setFare, files, setFiles, invLabel, payFiles, setPayFiles, payLabel) => (
     <div className="rounded-xl border border-gray-200 p-3 space-y-2">
       <div className="text-xs uppercase tracking-wider text-gray-600 font-semibold">{title}</div>
       {legToggle(mode, setMode)}
@@ -1403,7 +1423,8 @@ function ExpenseForm({ staff, date, row, onClose, onSaved }) {
           <span className="text-xs text-gray-600">{Number(km) > 0 ? <>{km} km × ₹{BIKE_RATE} = <b>{inr(bikeAmt)}</b> · no bill needed</> : `₹${BIKE_RATE} per km · no bill needed`}</span></label>
         : <><label className="block"><span className="text-xs text-gray-500 font-semibold">Fare (₹)</span>
             <input type="number" inputMode="decimal" min="0" step="1" value={fare} onChange={e => setFare(e.target.value)} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-3 text-base" /></label>
-          <FileField label={invLabel} files={files} setFiles={setFiles} /></>}
+          <FileField label={invLabel} files={files} setFiles={setFiles} />
+          {aiCheck && method === "UPI" && <FileField label={payLabel} files={payFiles} setFiles={setPayFiles} hint="💳 Tap to attach the Google Pay / UPI payment screenshot" />}</>}
     </div>);
   return (
     <div className="fixed inset-0 z-50 bg-gray-900/50 flex items-end" onClick={onClose}>
@@ -1413,14 +1434,21 @@ function ExpenseForm({ staff, date, row, onClose, onSaved }) {
           <button type="button" onClick={onClose} className="w-9 h-9 rounded-full hover:bg-gray-100 text-2xl leading-none text-gray-500">×</button>
         </div>
         {err && <div className="mx-4 mt-3 p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm">{err}</div>}
-        <div className="p-4 space-y-4">
+        {checked && <div className="p-4"><div className={`rounded-xl border-2 p-4 text-center ${checked.status === "verified" ? "border-green-400 bg-green-50" : checked.status === "flagged" ? "border-amber-400 bg-amber-50" : "border-blue-300 bg-blue-50"}`}>
+          <div className="text-3xl">{checked.status === "verified" ? "✅" : checked.status === "flagged" ? "⚠️" : "🤖"}</div>
+          <div className="font-semibold mt-1">{checked.status === "verified" ? "Verified — amounts match. Approved for payment." : checked.status === "flagged" ? "Sent to Sarfaraz for a check" : "Checking your bill…"}</div>
+          {checked.reason && <div className="text-sm text-gray-700 mt-1">{checked.reason}</div>}
+          {checked.status !== "checking" && <button type="button" onClick={onSaved} className="mt-3 px-6 py-2.5 rounded-lg bg-gray-900 text-white text-sm font-semibold">Done</button>}
+        </div></div>}
+        <div className={`p-4 space-y-4 ${checked ? "hidden" : ""}`}>
           {canNone && <div className="grid grid-cols-2 gap-2">
             {[[false, canBike ? "🚕 / 🏍 Add travel" : "🚕 Add travel"], [true, staff.submitted_by ? "🚫 No travel cost" : "🤝 Went with a colleague"]].map(([v, l]) => <button type="button" key={String(v)} onClick={() => setNone(v)} className={`py-3 rounded-lg border text-sm font-semibold ${none === v ? "bg-gray-900 text-white border-gray-900" : "bg-white text-gray-700 border-gray-300"}`}>{l}</button>)}
           </div>}
           {none && <div className="text-sm text-gray-700 bg-amber-50 border border-amber-200 rounded-lg p-3">{staff.submitted_by ? "No cost will be recorded for this visit, and it will leave Bills pending. Write the reason below." : "Nothing will be paid to you for this visit — your colleague claims the travel. Write who you went with below."}</div>}
           {!none && <>
-            {leg("Office → customer", legTo, setLegTo, kmTo, setKmTo, bikeTo, fareTo, setFareTo, filesTo, setFilesTo, "Invoices — to customer")}
-            {leg("Customer → office", legBack, setLegBack, kmBack, setKmBack, bikeBack, fareBack, setFareBack, filesBack, setFilesBack, "Invoices — return trip")}
+            {leg("Office → customer", legTo, setLegTo, kmTo, setKmTo, bikeTo, fareTo, setFareTo, filesTo, setFilesTo, aiCheck ? "Rapido invoice — to customer" : "Invoices — to customer", payTo, setPayTo, "Payment screenshot — to customer")}
+            {leg("Customer → office", legBack, setLegBack, kmBack, setKmBack, bikeBack, fareBack, setFareBack, filesBack, setFilesBack, aiCheck ? "Rapido invoice — return trip" : "Invoices — return trip", payBack, setPayBack, "Payment screenshot — return trip")}
+            {aiCheck && <div className="text-xs text-gray-600 bg-blue-50 border border-blue-200 rounded-lg p-2">🤖 Attach the Rapido invoice and the Google Pay / UPI payment screenshot for each trip. If the amounts match, the bill is approved automatically.{method === "Petty cash" ? " Petty cash bills are checked by Sarfaraz." : ""}</div>}
             <div>
               <div className="text-xs uppercase tracking-wider text-gray-500 font-semibold mb-2">Paid using</div>
               <div className="grid grid-cols-2 gap-2">
@@ -1432,13 +1460,14 @@ function ExpenseForm({ staff, date, row, onClose, onSaved }) {
             <input value={note} onChange={e => setNote(e.target.value)} placeholder={none ? (staff.submitted_by ? "e.g. went with the designer in her cab" : "e.g. went with Rakesh on his bike") : ""} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-3 text-base" /></label>
           <div className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg p-3">Total: <b>{inr(amtTo + amtBack)}</b>{none ? " · no travel cost" : <>{anyBike ? ` · ${((legTo === "bike" && usedTo ? Number(kmTo) : 0) + (legBack === "bike" && usedBack ? Number(kmBack) : 0))} km by bike` : ""} · {method}</>}</div>
         </div>
-        <div className="sticky bottom-0 bg-white border-t border-gray-200 p-4 pb-safe">
+        <div className={`sticky bottom-0 bg-white border-t border-gray-200 p-4 pb-safe ${checked ? "hidden" : ""}`}>
           <button disabled={busy} className="w-full py-3 rounded-lg bg-blue-600 text-white font-semibold disabled:opacity-60">{busy ? (nImages ? `Uploading ${nImages} image${nImages === 1 ? "" : "s"}…` : "Saving…") : none ? "Save — no travel cost" : "Submit expense"}</button>
         </div>
       </form>
     </div>
   );
 }
+const aiBadge = (r) => r.ai_status === "verified" ? "🤖 Verified by AI" : r.ai_status === "flagged" ? `⚠️ With Sarfaraz${r.ai_reason ? " — " + r.ai_reason : ""}` : r.ai_status === "checking" ? "🤖 Checking…" : "";
 const bikeNote = (r) => {
   if (r.travel_mode === "none") return "🚫 No travel cost";
   if (r.travel_mode !== "bike" && r.travel_mode !== "mixed") return "";
@@ -1546,6 +1575,7 @@ function MyExpenses({ staff, refreshKey, onChanged }) {
           <div key={r.id} className="bg-white border border-gray-200 rounded-xl p-3">
             <div className="flex justify-between text-sm"><span className="font-semibold">{r.customer_name || "—"}</span><span className="text-gray-500">{niceDate(r.expense_date)}</span></div>
             {r.travel_mode && r.travel_mode !== "cab" && <div className="text-xs text-gray-600 mt-1">{bikeNote(r)}</div>}
+            {r.ai_status && <div className={`text-xs mt-1 font-medium ${r.ai_status === "verified" ? "text-green-700" : "text-amber-700"}`}>{aiBadge(r)}</div>}
             <div className="text-sm text-gray-700 mt-1">To {inr(r.fare_to)} · Back {inr(r.fare_back)} · <b>{inr(Number(r.fare_to)+Number(r.fare_back))}</b> · {r.payment_method}</div>
             {[["To", (r.invoice_to_paths && r.invoice_to_paths.length) ? r.invoice_to_paths : (r.invoice_to_path ? [r.invoice_to_path] : [])],
               ["Back", (r.invoice_back_paths && r.invoice_back_paths.length) ? r.invoice_back_paths : (r.invoice_back_path ? [r.invoice_back_path] : [])]]
