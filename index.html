@@ -1906,6 +1906,18 @@ function FieldTeamView({ city, user }) {
     let note = null;
     if (status === "rejected") { note = prompt("Reason for rejecting this bill?"); if (note === null) return; }
     const patch = { review_status: status, reviewed_by: user?.full_name || user?.email || "Admin", reviewed_at: new Date().toISOString(), review_note: note };
+    // Designer bills carry no typed fare — if the AI could not read the payment, the approver enters the amount here (1 Dec 2026).
+    if (status === "approved" && e.ai_status === "flagged") {
+      const ask = (leg, cur, has) => { if (!has && !(Number(cur) > 0)) return 0;
+        const v = prompt(`Amount to pay — ${leg} (₹). Check the screenshots.`, Number(cur) > 0 ? String(cur) : ""); if (v === null) return null; const n = Number(v); return n >= 0 ? n : NaN; };
+      const to = ask("trip to the customer", e.fare_to, expPaths(e, "to").length + (e.pay_to_paths || []).length > 0 && e.km_to == null);
+      if (to === null) return;
+      const back = ask("return trip", e.fare_back, expPaths(e, "back").length + (e.pay_back_paths || []).length > 0 && e.km_back == null);
+      if (back === null) return;
+      if (isNaN(to) || isNaN(back)) { alert("Enter the amount as a number."); return; }
+      if (e.km_to == null) patch.fare_to = to;
+      if (e.km_back == null) patch.fare_back = back;
+    }
     const { error } = await supabase.from("travel_expenses").update(patch).eq("id", e.id);
     if (error) { alert("Could not update: " + error.message); return; }
     setExps(xs => xs.map(x => x.id === e.id ? { ...x, ...patch } : x));
