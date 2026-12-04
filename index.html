@@ -1858,7 +1858,10 @@ const ftMonthRange = () => { const d = new Date(); const p = n => String(n).padS
 // project 2 onwards SHOWS as "-P2", "-P3". Display only — saved rows keep the base id.
 const cidP = (id, projectNo) => { const s = id == null ? "" : String(id).trim(); const n = Number(projectNo) || 1; return (!s || n < 2 || /-P\d+$/i.test(s)) ? s : s + "-P" + n; };
 const fmtD = iso => iso ? new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "";
-const expTotal = e => Number(e.fare_to || 0) + Number(e.fare_back || 0);
+// Bill total = travel + optional food (4 Dec 2026). Food the office rejected counts as 0. Travel alone: expTravel.
+const expFood = e => e.food_rejected ? 0 : Number(e.food_amount || 0);
+const expTravel = e => Number(e.fare_to || 0) + Number(e.fare_back || 0);
+const expTotal = e => expTravel(e) + expFood(e);
 const expPaths = (e, leg) => { const arr = e[`invoice_${leg}_paths`]; return (arr && arr.length) ? arr : (e[`invoice_${leg}_path`] ? [e[`invoice_${leg}_path`]] : []); };
 const REVIEW_UI = { pending: ["Pending", "bg-amber-100 text-amber-800"], approved: ["Approved", "bg-green-100 text-green-800"], rejected: ["Rejected", "bg-red-100 text-red-700"] };
 
@@ -1892,7 +1895,7 @@ function FieldTeamView({ city, user }) {
         supabase.from("travel_expenses").select("*").in("staff_id", ids).gte("expense_date", from).lte("expense_date", to).order("expense_date", { ascending: false }).order("created_at", { ascending: false }),
         supabase.from("job_completions").select("*").in("staff_id", ids).gte("job_date", from).lte("job_date", to).order("job_date", { ascending: false }),
         supabase.from("petty_cash_advances").select("*").in("staff_id", ids).order("advance_date", { ascending: false }),
-        supabase.from("travel_expenses").select("staff_id,fare_to,fare_back,payment_method,review_status").in("staff_id", ids),
+        supabase.from("travel_expenses").select("staff_id,fare_to,fare_back,food_amount,food_rejected,payment_method,review_status").in("staff_id", ids),
       ]);
       if (!alive) return;
       if (e.error || j.error || a.error) { setErr((e.error || j.error || a.error).message); return; }
@@ -1914,6 +1917,12 @@ function FieldTeamView({ city, user }) {
       if (to === null) return;
       const back = ask("return trip", e.fare_back, expPaths(e, "back").length + (e.pay_back_paths || []).length > 0 && e.km_back == null);
       if (back === null) return;
+      let food = Number(e.food_amount || 0);
+      if (food > 0 && !e.food_rejected) {
+        const v = prompt("Food bill amount to pay (₹). Check the food bill photo. Enter 0 to reject only the food.", String(food));
+        if (v === null) return; food = Number(v); if (!(food >= 0)) { alert("Enter the amount as a number."); return; }
+        if (food === 0) patch.food_rejected = true; else patch.food_amount = food;
+      }
       if (isNaN(to) || isNaN(back)) { alert("Enter the amount as a number."); return; }
       if (e.km_to == null) patch.fare_to = to;
       if (e.km_back == null) patch.fare_back = back;
@@ -1921,13 +1930,23 @@ function FieldTeamView({ city, user }) {
     const { error } = await supabase.from("travel_expenses").update(patch).eq("id", e.id);
     if (error) { alert("Could not update: " + error.message); return; }
     setExps(xs => xs.map(x => x.id === e.id ? { ...x, ...patch } : x));
-    setAllExpForBal(xs => xs.map(x => x.id === e.id ? { ...x, review_status: status } : x));
+    setAllExpForBal(xs => xs.map(x => x.id === e.id ? { ...x, ...patch } : x));
+  };
+  // Reject / restore only the food part of a bill (travel review unchanged) — 4 Dec 2026
+  const toggleFood = async (e) => {
+    const rej = !e.food_rejected;
+    if (rej && !confirm(`Reject only the food bill of ${inrA(e.food_amount)}? Travel stays as it is.`)) return;
+    const { error } = await supabase.from("travel_expenses").update({ food_rejected: rej }).eq("id", e.id);
+    if (error) { alert("Could not update: " + error.message); return; }
+    setExps(xs => xs.map(x => x.id === e.id ? { ...x, food_rejected: rej } : x));
+    setAllExpForBal(xs => xs.map(x => x.id === e.id ? { ...x, food_rejected: rej } : x));
   };
 
   // AI check (1 Dec 2026): bills the AI flagged can only be approved by Sarfaraz or a founder (also enforced in the database).
   const canFlag = !!user && (user.role === "founder" || String(user.email || "").toLowerCase() === "sarfaraz.shaikh@dmoksha.com");
   const aiRead = (e) => { const r = e.ai_result || {}; const sum = (a) => (a || []).reduce((t, x) => t + (Number(x.amount) || 0), 0);
-    return ["to", "back"].filter(k => r[k]).map(k => `${k === "to" ? "To" : "Back"}: invoice ₹${sum(r[k].invoices)} · paid ₹${sum(r[k].payments)}`).join(" | "); };
+    return [...["to", "back"].filter(k => r[k]).map(k => `${k === "to" ? "To" : "Back"}: invoice ₹${sum(r[k].invoices)} · paid ₹${sum(r[k].payments)}`),
+      ...(r.food ? [`Food: bill ₹${sum((r.food.bills || []).filter(b => !b.same_bill))}`] : [])].join(" | "); };
   const approveAll = async (list) => {
     const pend = list.filter(e => (e.review_status || "pending") === "pending" && e.ai_status !== "flagged" && e.ai_status !== "checking");
     if (!pend.length) return;
@@ -1964,11 +1983,13 @@ function FieldTeamView({ city, user }) {
 
   const exportExpenses = () => downloadCSV(`dmoksha_expenses_${city.toLowerCase()}_${from}_to_${to}.csv`, ex, [
     { label: "Date", get: e => e.expense_date }, { label: "Staff (to reimburse)", get: e => e.staff_name }, { label: "Trip by", get: e => e.travelled_by || e.staff_name }, { label: "Customer", get: e => e.customer_name },
-    { label: "Fare to", get: e => e.fare_to }, { label: "Fare back", get: e => e.fare_back }, { label: "Total", get: e => expTotal(e) },
+    { label: "Fare to", get: e => e.fare_to }, { label: "Fare back", get: e => e.fare_back }, { label: "Travel total", get: e => expTravel(e) },
+    { label: "Food", get: e => Number(e.food_amount || 0) || "" }, { label: "Food rejected", get: e => e.food_rejected ? "Yes" : "" }, { label: "Total", get: e => expTotal(e) },
     { label: "Paid using", get: e => e.payment_method }, { label: "Travel mode", get: e => ({ bike: "Bike", mixed: "Bike + Rapido", none: "No travel cost" })[e.travel_mode] || "Cab" }, { label: "Km to", get: e => e.km_to ?? "" }, { label: "Km back", get: e => e.km_back ?? "" },
     { label: "Note", get: e => e.note }, { label: "Review", get: e => e.review_status || "pending" },
     { label: "Reviewed by", get: e => e.reviewed_by }, { label: "Review note", get: e => e.review_note },
     { label: "Bills", get: e => [...expPaths(e, "to"), ...expPaths(e, "back")].map(fileUrl).join(" ") },
+    { label: "Food bill", get: e => (e.food_paths || []).map(fileUrl).join(" ") },
   ]);
   const exportJobs = () => downloadCSV(`dmoksha_job_reports_${city.toLowerCase()}_${from}_to_${to}.csv`, jb, [
     { label: "Date", get: j => j.job_date }, { label: "Staff", get: j => j.staff_name }, { label: "Job", get: j => j.job_type },
@@ -2001,6 +2022,7 @@ function FieldTeamView({ city, user }) {
         <Tab id="expenses">Travel expenses {exps && <span className="ml-1 opacity-80">({(exps || []).filter(byWho).length})</span>}</Tab>
         <Tab id="jobs">Job reports {jobs && <span className="ml-1 opacity-80">({jb.length})</span>}</Tab>
         <Tab id="cash">Petty cash</Tab>
+        <Tab id="incentives">Incentives</Tab>
       </div>
       {err && <div className="p-3 mb-4 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm">Could not load: {err}</div>}
 
@@ -2035,10 +2057,10 @@ function FieldTeamView({ city, user }) {
           </div>
           <div className="overflow-x-auto scrollbar-thin rounded-xl border border-gray-200 bg-white shadow-card">
             <table className="w-full text-sm">
-              <thead><tr className="border-b border-gray-200 bg-gray-50"><th className={th}>Date</th><th className={th}>Staff</th><th className={th}>Customer</th><th className={th}>To</th><th className={th}>Back</th><th className={th}>Total</th><th className={th}>Paid using</th><th className={th}>Bills</th><th className={th}>Review</th></tr></thead>
+              <thead><tr className="border-b border-gray-200 bg-gray-50"><th className={th}>Date</th><th className={th}>Staff</th><th className={th}>Customer</th><th className={th}>To</th><th className={th}>Back</th><th className={th}>🍽 Food</th><th className={th}>Total</th><th className={th}>Paid using</th><th className={th}>Bills</th><th className={th}>Review</th></tr></thead>
               <tbody>
-                {exps === null && <tr><td colSpan="9" className="text-center py-10 text-gray-500">Loading…</td></tr>}
-                {exps && ex.length === 0 && <tr><td colSpan="9" className="text-center py-10 text-gray-500">No travel bills in this range.</td></tr>}
+                {exps === null && <tr><td colSpan="10" className="text-center py-10 text-gray-500">Loading…</td></tr>}
+                {exps && ex.length === 0 && <tr><td colSpan="10"className="text-center py-10 text-gray-500">No travel bills in this range.</td></tr>}
                 {ex.map(e => {
                   const rs = e.review_status || "pending"; const ui = REVIEW_UI[rs] || REVIEW_UI.pending;
                   return (
@@ -2048,6 +2070,13 @@ function FieldTeamView({ city, user }) {
                       <td className="px-3 py-2">{e.customer_name || "—"}{e.note && <div className="text-xs text-gray-500 mt-0.5 max-w-xs">{e.note}</div>}</td>
                       <td className="px-3 py-2 whitespace-nowrap">{inrA(e.fare_to)}{e.km_to != null && <div className="text-[11px] text-gray-600">🏍 {Number(e.km_to)} km</div>}<div className="mt-1"><Thumbs paths={expPaths(e, "to")} /></div>{(e.pay_to_paths || []).length > 0 && <div className="mt-1 flex items-center gap-1"><span className="text-[10px] text-gray-500">💳</span><Thumbs paths={e.pay_to_paths} /></div>}</td>
                       <td className="px-3 py-2 whitespace-nowrap">{inrA(e.fare_back)}{e.km_back != null && <div className="text-[11px] text-gray-600">🏍 {Number(e.km_back)} km</div>}<div className="mt-1"><Thumbs paths={expPaths(e, "back")} /></div>{(e.pay_back_paths || []).length > 0 && <div className="mt-1 flex items-center gap-1"><span className="text-[10px] text-gray-500">💳</span><Thumbs paths={e.pay_back_paths} /></div>}</td>
+                      <td className="px-3 py-2 whitespace-nowrap">{Number(e.food_amount) > 0 ? <>
+                        <span className={e.food_rejected ? "line-through text-gray-400" : ""}>{inrA(e.food_amount)}</span>
+                        <div className="mt-1"><Thumbs paths={e.food_paths || []} /></div>
+                        {e.food_note && <div className="text-[11px] text-gray-500 max-w-[120px] whitespace-normal">{e.food_note}</div>}
+                        {!e.paid_on && <button onClick={() => toggleFood(e)} className={`text-[11px] font-semibold hover:underline ${e.food_rejected ? "text-gray-600" : "text-red-600"}`}>{e.food_rejected ? "Undo food reject" : "Reject food only"}</button>}
+                        {e.food_rejected && !e.paid_on ? null : e.food_rejected && <div className="text-[11px] text-red-600">Food rejected</div>}
+                      </> : <span className="text-gray-300">—</span>}</td>
                       <td className="px-3 py-2 font-semibold whitespace-nowrap">{inrA(expTotal(e))}</td>
                       <td className="px-3 py-2 whitespace-nowrap">{e.payment_method}</td>
                       <td className="px-3 py-2 text-xs text-gray-500 whitespace-nowrap">{e.travel_mode === "none" ? "No travel cost" : e.travel_mode === "bike" ? `Bike · ₹${Number(e.rate_per_km || 10)}/km · no bill` : e.travel_mode === "mixed" ? `Bike leg ₹${Number(e.rate_per_km || 10)}/km + ${expPaths(e, "to").length + expPaths(e, "back").length} image(s)` : `${expPaths(e, "to").length + expPaths(e, "back").length} image(s)`}</td>
@@ -2108,6 +2137,7 @@ function FieldTeamView({ city, user }) {
         </div>
       )}
 
+      {sub === "incentives" && <IncentivesPanel city={city} from={from} to={to} />}
       {sub === "cash" && <PettyCashPanel staff={staff} advs={ad} who={who} user={user} onChanged={reload} summary={summary} />}
     </section>
   );
@@ -2163,7 +2193,7 @@ function AccountsApp({ user }) {
   const exportPaid = () => downloadCSV(`dmoksha_travel_payments${cityF ? "_" + cityF.toLowerCase() : ""}.csv`, paid, [
     { label: "Paid on", get: r => r.paid_on }, { label: "UTR / reference", get: r => r.payment_ref }, { label: "Paid by", get: r => r.paid_by },
     { label: "Staff", get: r => r.staff_name }, { label: "City", get: r => r.city }, { label: "Bill date", get: r => r.expense_date },
-    { label: "Customer", get: r => r.customer_name }, { label: "Fare to", get: r => r.fare_to }, { label: "Fare back", get: r => r.fare_back }, { label: "Total", get: r => expTotal(r) },
+    { label: "Customer", get: r => r.customer_name }, { label: "Fare to", get: r => r.fare_to }, { label: "Fare back", get: r => r.fare_back }, { label: "Travel", get: r => expTravel(r) }, { label: "Food", get: r => expFood(r) }, { label: "Total", get: r => expTotal(r) },
   ]);
 
   return (
@@ -2248,13 +2278,14 @@ function AccountsApp({ user }) {
                   {open[g.id] && (
                     <div className="border-t border-gray-100 overflow-x-auto">
                       <table className="w-full text-sm">
-                        <thead><tr className="bg-gray-50"><th className={th}>Date</th><th className={th}>Customer</th><th className={th}>To</th><th className={th}>Back</th><th className={th}>Total</th><th className={th}>Approved by</th><th className={th}></th></tr></thead>
+                        <thead><tr className="bg-gray-50"><th className={th}>Date</th><th className={th}>Customer</th><th className={th}>To</th><th className={th}>Back</th><th className={th}>🍽 Food</th><th className={th}>Total</th><th className={th}>Approved by</th><th className={th}></th></tr></thead>
                         <tbody>{g.bills.map(r => (
                           <tr key={r.id} className="border-t border-gray-100 align-top">
                             <td className="px-3 py-2 whitespace-nowrap">{fmtD(r.expense_date)}</td>
                             <td className="px-3 py-2">{r.customer_name || "—"}{r.travelled_by && <div className="text-xs text-gray-600">{r.travelled_by}'s trip</div>}{r.note && <div className="text-xs text-gray-500">{r.note}</div>}</td>
                             <td className="px-3 py-2">{inrA(r.fare_to)}{r.km_to != null && <div className="text-[11px] text-gray-600">🏍 {Number(r.km_to)} km</div>}<div className="mt-1"><Thumbs paths={expPaths(r, "to")} /></div></td>
                             <td className="px-3 py-2">{inrA(r.fare_back)}{r.km_back != null && <div className="text-[11px] text-gray-600">🏍 {Number(r.km_back)} km</div>}<div className="mt-1"><Thumbs paths={expPaths(r, "back")} /></div></td>
+                            <td className="px-3 py-2">{Number(r.food_amount) > 0 ? <><span className={r.food_rejected ? "line-through text-gray-400" : ""}>{inrA(r.food_amount)}</span>{r.food_rejected && <div className="text-[11px] text-red-600">rejected</div>}<div className="mt-1"><Thumbs paths={r.food_paths || []} /></div></> : <span className="text-gray-300">—</span>}</td>
                             <td className="px-3 py-2 font-semibold">{inrA(expTotal(r))}</td>
                             <td className="px-3 py-2 text-xs text-gray-500">{r.reviewed_by || ""}</td>
                             <td className="px-3 py-2"><button onClick={() => setPaying({ name: g.name, bills: [r] })} className="text-xs font-semibold text-green-700 hover:underline whitespace-nowrap">Pay this only</button></td>
@@ -3195,6 +3226,71 @@ function AlterationCaseModal({ caseId, data, edit, user, onClose, onChanged, onS
               </div>
             </section>)}
         </div>
+      </div>
+    </div>
+  );
+}
+
+// Support-staff incentives report (2 Dec 2026): Rs 100 per meeting, Rs 100 per Main / Sheer curtain installed.
+// Reads the staff_incentives() database function for the date range chosen at the top of Field team.
+function IncentivesPanel({ city, from, to }) {
+  const [rows, setRows] = useState(null); const [err, setErr] = useState(null); const [open, setOpen] = useState(null);
+  useEffect(() => {
+    let alive = true; setRows(null); setErr(null);
+    supabase.rpc("staff_incentives", { p_from: from, p_to: to }).then(({ data, error }) => { if (!alive) return; if (error) setErr(error.message); else setRows((data || []).filter(r => (r.city || "Mumbai") === city)); });
+    return () => { alive = false; };
+  }, [city, from, to]);
+  if (err) return <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm">Could not load: {err}</div>;
+  if (!rows) return <div className="text-center py-10 text-gray-500">Loading…</div>;
+  const fmtN = n => Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  const by = {};
+  rows.forEach(r => { const k = (r.staff_name || "").trim(); const b = (by[k] = by[k] || { name: k, meetings: 0, meetAmt: 0, curtains: 0, instAmt: 0, customers: new Set(), waiting: 0, rows: [] });
+    b.rows.push(r);
+    if (r.status === "waiting") b.waiting++;
+    else if (r.kind === "meeting") { b.meetings++; b.meetAmt += Number(r.amount); }
+    else { b.curtains += Number(r.curtains); b.instAmt += Number(r.amount); b.customers.add(r.order_id || r.customer_name); } });
+  const list = Object.values(by).sort((a, b) => (b.meetAmt + b.instAmt) - (a.meetAmt + a.instAmt));
+  const tot = list.reduce((t, b) => ({ m: t.m + b.meetings, ma: t.ma + b.meetAmt, c: t.c + b.curtains, ia: t.ia + b.instAmt, w: t.w + b.waiting }), { m: 0, ma: 0, c: 0, ia: 0, w: 0 });
+  const th = "px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-gray-600 whitespace-nowrap";
+  const exportCsv = () => downloadCSV(`dmoksha_incentives_${city.toLowerCase()}_${from}_to_${to}.csv`, list, [
+    { label: "Support staff", get: b => b.name }, { label: "Meetings", get: b => b.meetings }, { label: "Meeting incentive", get: b => b.meetAmt },
+    { label: "Curtains installed", get: b => fmtN(b.curtains) }, { label: "Customers", get: b => b.customers.size }, { label: "Installation incentive", get: b => b.instAmt },
+    { label: "Total incentive", get: b => b.meetAmt + b.instAmt }, { label: "Installations waiting for outcome", get: b => b.waiting } ]);
+  const exportDetail = () => downloadCSV(`dmoksha_incentive_details_${city.toLowerCase()}_${from}_to_${to}.csv`, rows, [
+    { label: "Date", get: r => r.earn_date }, { label: "Support staff", get: r => r.staff_name }, { label: "Type", get: r => r.kind }, { label: "Status", get: r => r.status },
+    { label: "Client ID", get: r => r.client_id }, { label: "Customer", get: r => r.customer_name }, { label: "Curtains", get: r => r.kind === "installation" ? fmtN(r.curtains) : "" }, { label: "Meeting windows", get: r => r.kind === "meeting" && r.curtains != null ? Number(r.curtains) : "" },
+    { label: "Items", get: r => (r.items || []).map(i => `${i.label} ${i.layer}${Number(i.share) < 1 ? " (shared)" : ""}`).join("; ") }, { label: "Amount", get: r => r.amount } ]);
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-sm text-gray-600 max-w-3xl">Meetings attended as support: ₹80 for 1–3 windows, ₹100 for 4–6, ₹120 for 7+ (₹80 if windows aren't entered) · ₹100 per Main / Sheer curtain installed (as confirmed in Installations; shared when two staff install together). Blinds and track installation are not included.</div>
+        <div className="flex gap-2"><button onClick={exportCsv} disabled={!list.length} className="px-4 py-2 rounded-md bg-blue-600 text-white text-sm font-semibold disabled:opacity-50">CSV · summary</button>
+          <button onClick={exportDetail} disabled={!rows.length} className="px-4 py-2 rounded-md bg-white border border-gray-300 text-sm font-semibold text-gray-700 disabled:opacity-50">CSV · details</button></div>
+      </div>
+      <div className="overflow-x-auto scrollbar-thin rounded-xl border border-gray-200 bg-white shadow-card">
+        <table className="w-full text-sm">
+          <thead><tr className="border-b border-gray-200 bg-gray-50"><th className={th}>Support staff</th><th className={th}>Meetings</th><th className={th}>Meeting ₹</th><th className={th}>Curtains installed</th><th className={th}>Customers</th><th className={th}>Installation ₹</th><th className={th}>Total incentive</th><th className={th}>Waiting for outcome</th></tr></thead>
+          <tbody>
+            {list.length === 0 && <tr><td colSpan="8" className="text-center py-10 text-gray-500">No meetings or installations for support staff in this range.</td></tr>}
+            {list.map(b => (<React.Fragment key={b.name}>
+              <tr className="border-b border-gray-100 hover:bg-gray-50 cursor-pointer" onClick={() => setOpen(o => o === b.name ? null : b.name)}>
+                <td className="px-3 py-2 font-medium text-gray-900">{b.name} <span className="text-gray-400 text-xs">{open === b.name ? "▲" : "▼"}</span></td>
+                <td className="px-3 py-2">{b.meetings}</td><td className="px-3 py-2">{inrA(b.meetAmt)}</td>
+                <td className="px-3 py-2">{fmtN(b.curtains)}</td><td className="px-3 py-2">{b.customers.size}</td><td className="px-3 py-2">{inrA(b.instAmt)}</td>
+                <td className="px-3 py-2 font-bold text-green-700">{inrA(b.meetAmt + b.instAmt)}</td>
+                <td className="px-3 py-2">{b.waiting > 0 ? <span className="text-amber-700 font-semibold">{b.waiting}</span> : "—"}</td>
+              </tr>
+              {open === b.name && <tr className="bg-gray-50/60"><td colSpan="8" className="px-3 py-2">
+                <div className="space-y-1">{b.rows.filter(r => r.kind === "installation").map(r => (
+                  <div key={r.ref_id} className="text-sm flex flex-wrap items-baseline gap-x-2"><span className="text-gray-500 w-14">{fmtD(r.earn_date)}</span><span className="font-medium">{r.customer_name}</span>{r.client_id && <span className="font-mono text-xs text-blue-700">{r.client_id}</span>}
+                    {r.status === "waiting" ? <span className="text-amber-700 text-xs font-semibold">outcome not marked · {fmtN(r.curtains)} planned</span>
+                      : <><span className="font-semibold text-green-700">{inrA(r.amount)}</span><span className="text-xs text-gray-600">{(r.items || []).map(i => `${i.label} ${i.layer}${Number(i.share) < 1 ? " (shared)" : ""}`).join(" · ")}</span></>}</div>))}
+                  <div className="text-xs text-gray-600 pt-1">Meetings ({b.meetings}): {b.rows.filter(r => r.kind === "meeting").map(r => `${fmtD(r.earn_date)} ${r.customer_name || ""} (${r.curtains != null ? Number(r.curtains) + "w" : "windows not entered"}, ₹${Number(r.amount)})`.trim()).join(" · ") || "—"}</div>
+                </div></td></tr>}
+            </React.Fragment>))}
+            {list.length > 0 && <tr className="bg-gray-50 font-semibold"><td className="px-3 py-2">Total</td><td className="px-3 py-2">{tot.m}</td><td className="px-3 py-2">{inrA(tot.ma)}</td><td className="px-3 py-2">{fmtN(tot.c)}</td><td className="px-3 py-2"></td><td className="px-3 py-2">{inrA(tot.ia)}</td><td className="px-3 py-2 text-green-700">{inrA(tot.ma + tot.ia)}</td><td className="px-3 py-2">{tot.w || "—"}</td></tr>}
+          </tbody>
+        </table>
       </div>
     </div>
   );
