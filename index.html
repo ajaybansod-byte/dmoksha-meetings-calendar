@@ -1861,7 +1861,7 @@ const fmtD = iso => iso ? new Date(iso + "T00:00:00").toLocaleDateString("en-IN"
 // Bill total = travel + optional food (4 Dec 2026). Food the office rejected counts as 0. Travel alone: expTravel.
 const expFood = e => e.food_rejected ? 0 : Number(e.food_amount || 0);
 const expTravel = e => Number(e.fare_to || 0) + Number(e.fare_back || 0);
-const expTotal = e => expTravel(e) + expFood(e);
+const expTotal = e => expTravel(e) + expFood(e) + Number(e.other_amount || 0);   // other_amount: other costs claimed in the Expense Portal (16 Dec 2026)
 const expPaths = (e, leg) => { const arr = e[`invoice_${leg}_paths`]; return (arr && arr.length) ? arr : (e[`invoice_${leg}_path`] ? [e[`invoice_${leg}_path`]] : []); };
 const REVIEW_UI = { pending: ["Pending", "bg-amber-100 text-amber-800"], approved: ["Approved", "bg-green-100 text-green-800"], rejected: ["Rejected", "bg-red-100 text-red-700"] };
 

@@ -1553,7 +1553,7 @@ function ExpenseForm({ staff, date, row, onClose, onSaved }) {
   );
 }
 // Amount owed for a bill: travel + food (food counts 0 once the office rejects it) — 4 Dec 2026
-const billTotal = (r) => Number(r.fare_to || 0) + Number(r.fare_back || 0) + (r.food_rejected ? 0 : Number(r.food_amount || 0));
+const billTotal = (r) => Number(r.fare_to || 0) + Number(r.fare_back || 0) + (r.food_rejected ? 0 : Number(r.food_amount || 0)) + Number(r.other_amount || 0);
 const aiBadge = (r) => r.ai_status === "verified" ? "🤖 Verified by AI" : r.ai_status === "flagged" ? `⚠️ With Sarfaraz${r.ai_reason ? " — " + r.ai_reason : ""}` : r.ai_status === "checking" ? "🤖 Checking…" : "";
 const bikeNote = (r) => {
   if (r.travel_mode === "none") return "🚫 No travel cost";
