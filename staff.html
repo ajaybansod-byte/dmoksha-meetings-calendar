@@ -1046,8 +1046,9 @@ function FactoryAlterations({ staff }) {
 }
 
 // =========================================================
-//   Operations (role "ops"): submit travel bills on behalf of support staff
-//   for every field visit except meetings
+//   Operations (role "ops"): see field visits and their travel bills, add alteration costs.
+//   Adding a travel bill on behalf of support staff was switched off on 16 Dec 2026:
+//   everyone claims what they paid from their own login in the Expense Portal.
 // =========================================================
 function OpsHome({ staff: me }) {
   const [tab, setTab] = useState("visits");
@@ -1181,7 +1182,7 @@ function OpsVisits({ me, team, city, from, to, pendingOnly, tick, onChanged }) {
                 {live && <button onClick={() => setCostFor({ c, v })} className="mt-2 w-full py-2 rounded-lg bg-red-600 text-white text-sm font-semibold">+ Add alteration cost</button>}
               </div>); })}
             {v.support_name && (p
-              ? <button onClick={() => setForm({ visit: v, person: p })} className={`mt-3 w-full py-2.5 rounded-lg text-sm font-semibold ${bs.length ? "bg-white border border-gray-300 text-gray-700" : "bg-blue-600 text-white"}`}>{bs.length ? `+ Add another bill for ${p.name}` : `Add travel expense for ${p.name}`}</button>
+              ? <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5 text-xs text-blue-900">Travel bills can no longer be added on behalf of someone else (16 Dec 2026). Whoever paid claims it from their own login in the <a className="underline font-semibold" href="https://dmoksha-expense-web.onrender.com/installation" target="_blank" rel="noopener noreferrer">Expense Portal → Installation</a>.{bs.length ? "" : ` ${p.name} has not claimed this visit yet.`}</div>
               : <div className="mt-2 text-xs text-amber-700">"{v.support_name}" has no staff profile — ask Ajay to create one.</div>)}
           </div>); })}
       </div>
