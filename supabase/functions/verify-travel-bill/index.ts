@@ -133,7 +133,15 @@ Deno.serve(async (req) => {
     const { id } = await req.json();
     if (!id) return json({ error: "id required" }, 400);
     // Read the bill AS THE CALLER: row-level security decides if they may see it.
-    const asUser = createClient(URL_, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: req.headers.get("Authorization") || "" } } });
+    // Server-to-server (24 Dec 2026): the expense-portal bridges in this same
+    // project (portal-expenses, portal-meeting-travel) send this project's
+    // service key in x-internal-key; they have already checked who the claim
+    // belongs to, so they read with the service client. This is what lets
+    // travel_expenses be closed to the public key (policy exp_anon_read dropped).
+    const internal = req.headers.get("x-internal-key") || "";
+    const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    const isServer = !!internal && !!SERVICE_KEY && internal === SERVICE_KEY;
+    const asUser = isServer ? admin : createClient(URL_, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: req.headers.get("Authorization") || "" } } });
     const { data: e, error } = await asUser.from("travel_expenses").select("*").eq("id", id).maybeSingle();
     if (error || !e) return json({ error: "bill not found" }, 404);
     billId = id;
@@ -212,3 +220,4 @@ Deno.serve(async (req) => {
     return json({ error: msg }, 500);
   }
 });
+
