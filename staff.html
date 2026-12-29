@@ -1263,7 +1263,7 @@ function OpsSubmitted({ me, city, tick }) {
   useEffect(() => {
     let q = supabase.from("travel_expenses").select("*").eq("submitted_by", me.name).order("expense_date", { ascending: false }).limit(300);
     if (city) q = q.eq("city", city);
-    q.then(r => setRows(r.data || []));
+    q.then(async r => setRows(await withClientIds(r.data || [])));
     supabase.from("alteration_costs").select("*, alteration_cases(case_no,customer_name,client_id,city)").eq("created_by", me.name).order("created_at", { ascending: false }).limit(300)
       .then(r => setCosts((r.data || []).filter(k => !city || (k.alteration_cases?.city || "Mumbai") === city)));
   }, [city, tick]);
@@ -1291,6 +1291,7 @@ function OpsSubmitted({ me, city, tick }) {
       <div className="space-y-2">{rows.map(r => (
         <div key={r.id} className="bg-white border border-gray-200 rounded-xl p-3">
           <div className="flex justify-between text-sm"><span className="font-semibold">{r.staff_name} · {r.customer_name || "—"}</span><span className="text-gray-500">{niceDate(r.expense_date)}</span></div>
+            <BillClientId id={r.client_id} />
           {r.travel_mode && r.travel_mode !== "cab" && <div className="text-xs text-gray-600 mt-0.5">{bikeNote(r)}</div>}
           <div className="text-sm text-gray-700 mt-0.5">To {inr(r.fare_to)} · Back {inr(r.fare_back)}{Number(r.food_amount) > 0 ? ` · 🍽 Food ${inr(r.food_amount)}${r.food_rejected ? " (rejected)" : ""}` : ""} · <b>{inr(billTotal(r))}</b> · {r.payment_method} · <span className="capitalize">{r.review_status || "pending"}</span>{r.paid_on ? ` · paid ${niceDate(r.paid_on)}` : ""}</div>
           {r.note && <div className="text-xs text-gray-500 mt-0.5">{r.note}</div>}
@@ -1569,6 +1570,21 @@ const bikeNote = (r) => {
   return `🏍 ${r.travel_mode === "mixed" ? "Bike + Rapido" : "Bike"} · ${legs.join(" · ")} · ₹${rate}/km`;
 };
 
+// Submitted bills: the Client ID lives on the linked meeting / visit (only expense-portal bills carry their own), so look it up here (29 Dec 2026)
+async function withClientIds(bills) {
+  const ids = k => Array.from(new Set(bills.filter(b => !b.client_id && b[k]).map(b => b[k])));
+  const fetchIds = async (table, list) => {
+    const chunks = []; for (let i = 0; i < list.length; i += 100) chunks.push(list.slice(i, i + 100));
+    const res = await Promise.all(chunks.map(c => supabase.from(table).select("id,client_id").in("id", c)));
+    return new Map(res.flatMap(x => x.data || []).map(x => [x.id, x.client_id]));
+  };
+  const [m, v] = await Promise.all([fetchIds("designer_meetings", ids("meeting_id")), fetchIds("field_visits", ids("visit_id"))]);
+  return bills.map(b => ({ ...b, client_id: b.client_id || m.get(b.meeting_id) || v.get(b.visit_id) || null }));
+}
+const BillClientId = ({ id }) => id
+  ? <div className="font-mono text-[11px] font-semibold text-blue-700">{id}</div>
+  : <div className="text-[11px] text-gray-400">No client ID</div>;
+
 // All of this month's meetings / visits (up to today) that don't have a travel expense yet
 function usePendingBills(staff, refreshKey) {
   const [list, setList] = useState(null);
@@ -1614,7 +1630,7 @@ function MyExpenses({ staff, refreshKey, onChanged }) {
         supabase.from("travel_expenses").select("*").eq("staff_id", staff.id).order("expense_date", { ascending:false }).order("created_at", { ascending:false }).limit(200),
         supabase.from("petty_cash_advances").select("*").eq("staff_id", staff.id),
       ]);
-      setRows(e.data || []); setAdv(a.data || []);
+      setRows(await withClientIds(e.data || [])); setAdv(a.data || []);
     })();
   }, [staff.id, refreshKey]);
   if (rows === null) return <Center><Spinner /></Center>;
@@ -1666,6 +1682,7 @@ function MyExpenses({ staff, refreshKey, onChanged }) {
         {rows.map(r => (
           <div key={r.id} className="bg-white border border-gray-200 rounded-xl p-3">
             <div className="flex justify-between text-sm"><span className="font-semibold">{r.customer_name || "—"}</span><span className="text-gray-500">{niceDate(r.expense_date)}</span></div>
+            <BillClientId id={r.client_id} />
             {r.travel_mode && r.travel_mode !== "cab" && <div className="text-xs text-gray-600 mt-1">{bikeNote(r)}</div>}
             {r.ai_status && <div className={`text-xs mt-1 font-medium ${r.ai_status === "verified" ? "text-green-700" : "text-amber-700"}`}>{aiBadge(r)}</div>}
             <div className="text-sm text-gray-700 mt-1">To {inr(r.fare_to)} · Back {inr(r.fare_back)}{Number(r.food_amount) > 0 && <> · 🍽 Food {inr(r.food_amount)}{r.food_rejected && <span className="text-red-600 font-semibold"> (rejected)</span>}</>} · <b>{inr(billTotal(r))}</b> · {r.payment_method}</div>
