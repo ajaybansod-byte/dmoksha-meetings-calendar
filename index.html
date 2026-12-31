@@ -406,6 +406,9 @@ function CalendarApp({ user }) {
               id: v.id, meeting_date: v.visit_date, location: v.city || "Mumbai", deleted_at: v.deleted_at,
               timing_from: v.timing, customer_name: v.customer_name, address: v.address,
               designer_name: v.stylist, support_name: v.support_name, visit_type: v.visit_type,
+              order_id: v.order_id || null,
+              // Curtains planned for this visit (31 Dec 2026) — used for support-staff incentives
+              curtains_required: Array.isArray(v.install_items) && v.install_items.length ? v.install_items.length : null,
             })),
           ]}
           onClose={() => setExportOpen(false)}
@@ -1247,9 +1250,29 @@ function ExportModal({ meetings: allRows, city, onClose }) {
 
   const inRange = meetings.filter(m => m.meeting_date >= from && m.meeting_date <= to);
 
+  // Field visits carry no window count of their own — take it (and the Client ID) from the linked order (31 Dec 2026).
+  const [orderInfo, setOrderInfo] = useState({});
+  const orderIdsKey = Array.from(new Set(meetings.map(m => m.order_id).filter(Boolean))).sort().join(",");
+  useEffect(() => {
+    const ids = orderIdsKey ? orderIdsKey.split(",") : [];
+    if (!ids.length) return;
+    let live = true;
+    supabase.from("customer_orders").select("id,client_id,project_no,windows_count,windows").in("id", ids).then(({ data }) => {
+      if (!live || !data) return;
+      const map = {}; data.forEach(o => { map[o.id] = o; }); setOrderInfo(map);
+    });
+    return () => { live = false; };
+  }, [orderIdsKey]);
+  const withOrder = (m) => {
+    const o = m.order_id ? orderInfo[m.order_id] : null;
+    if (!o) return m;
+    const w = o.windows_count ?? (Array.isArray(o.windows) ? o.windows.length : null);
+    return { ...m, windows: m.windows ?? w, client_id: m.client_id || o.client_id || "" };
+  };
+
   const handleExport = () => {
     if (inRange.length === 0) { alert("No meetings in the selected range."); return; }
-    const sorted = [...inRange].sort((a, b) => a.meeting_date !== b.meeting_date ? (a.meeting_date < b.meeting_date ? -1 : 1) : ((timeToMinutes(a.timing_from || a.timing) ?? 9999) - (timeToMinutes(b.timing_from || b.timing) ?? 9999)));
+    const sorted = [...inRange].map(withOrder).sort((a, b) => a.meeting_date !== b.meeting_date ? (a.meeting_date < b.meeting_date ? -1 : 1) : ((timeToMinutes(a.timing_from || a.timing) ?? 9999) - (timeToMinutes(b.timing_from || b.timing) ?? 9999)));
     const tag = scope === "all" ? "all_locations" : city.toLowerCase();
     downloadCSV(`dmoksha_meetings_${tag}_${from}_to_${to}.csv`, sorted, EXPORT_COLUMNS);
     onClose();
