@@ -2647,8 +2647,11 @@ function InstallationsView({ city, fieldVisits, user, readOnly, onAddVisit, onEd
   const supportNames = Array.from(new Set([...supportFor(city), ...visits.map(v => v.support_name).filter(Boolean)])).sort();
   const visitTypes = VISIT_TYPES.filter(t => t !== "Meeting");
 
+  // Window count for incentive calculation (31 Dec 2026): from the order; falls back to the windows typed on the visit.
+  const winCount = (c, v) => { const o = c.order; const n = o ? (o.windows_count ?? (Array.isArray(o.windows) ? o.windows.length : null)) : null;
+    if (n != null && n !== "") return Number(n); const vw = v ? v.windows : (c.visits.find(x => x.windows != null) || {}).windows; return vw != null && vw !== "" ? Number(vw) : ""; };
   const exportCustomers = () => downloadCSV(`installations_${city.toLowerCase()}_${from}_to_${to}.csv`, cards, [
-    { label: "Client ID", get: c => cidP(c.clientId, c.order?.project_no) }, { label: "Customer", get: c => c.customer }, { label: "Address", get: c => c.address }, { label: "Order #", get: c => c.order?.id || "" },
+    { label: "Client ID", get: c => cidP(c.clientId, c.order?.project_no) }, { label: "Customer", get: c => c.customer }, { label: "Address", get: c => c.address }, { label: "Order #", get: c => c.order?.id || "" }, { label: "Windows", get: c => winCount(c) },
     { label: "Stylist", get: c => c.order?.designer_name || c.visits[0].stylist || "" }, { label: "Status", get: c => c.statusLabel[0] }, { label: "Visits", get: c => c.visits.length },
     { label: "First visit", get: c => c.visits[0].visit_date }, { label: "Last visit", get: c => c.lastDate },
     { label: "Travel (₹)", get: c => c.travel }, { label: "Alteration costs (₹)", get: c => c.altCost }, { label: "Total cost (₹)", get: c => c.travel + c.altCost },
@@ -2656,6 +2659,7 @@ function InstallationsView({ city, fieldVisits, user, readOnly, onAddVisit, onEd
   ]);
   const exportVisits = () => downloadCSV(`installation_visits_${city.toLowerCase()}_${from}_to_${to}.csv`, cards.flatMap(c => c.visits.map(v => ({ c, v }))), [
     { label: "Date", get: r => r.v.visit_date }, { label: "Client ID", get: r => cidP(r.c.clientId, r.c.order?.project_no) }, { label: "Customer", get: r => r.c.customer }, { label: "Visit type", get: r => r.v.visit_type },
+    { label: "Windows", get: r => winCount(r.c, r.v) }, { label: "Curtains planned", get: r => Array.isArray(r.v.install_items) && r.v.install_items.length ? r.v.install_items.length : "" },
     { label: "Support staff", get: r => r.v.support_name }, { label: "Stylist", get: r => r.v.stylist }, { label: "Staff report", get: r => data.jobs[r.v.id]?.status || "" },
     { label: "Outcome", get: r => OUTCOME_UI[data.reviews[r.v.id]?.outcome]?.[0] || "" }, { label: "Marked by", get: r => data.reviews[r.v.id]?.marked_by || "" },
     { label: "Travel bill (₹)", get: r => (data.bills[r.v.id] || []).filter(b => b.review_status !== "rejected").reduce((s, b) => s + expTotal(b), 0) },
