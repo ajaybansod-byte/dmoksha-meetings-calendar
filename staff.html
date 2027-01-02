@@ -1413,8 +1413,11 @@ function ExpenseForm({ staff, date, row, onClose, onSaved }) {
   // own bike back. Offered to staff marked uses_bike (Rakesh, Satyaprakash) and always to operations.
   const canBike = !!(staff.uses_bike || staff.submitted_by);
   // No travel cost: operations, and support staff who went along with a colleague — 30 Nov 2026.
-  const canNone = !!(staff.submitted_by || staff.role === "support");
-  const [none, setNone] = useState(false);
+  // Designers too from 2 Jan 2027 (Manav): a meeting with no cost is still entered, as ₹0 with the comment "No cost".
+  const canNone = !!(staff.submitted_by || staff.role === "support" || staff.role === "designer");
+  const zeroCost = staff.role === "designer" && !staff.submitted_by;
+  const [none, setNoneRaw] = useState(false);
+  const setNone = v => { setNoneRaw(v); if (zeroCost) setNote(n => v ? (n.trim() || "No cost") : (n === "No cost" ? "" : n)); };
   const [legTo, setLegTo] = useState("cab"); const [legBack, setLegBack] = useState("cab");
   const [kmTo, setKmTo] = useState(""); const [kmBack, setKmBack] = useState("");
   const bikeTo = Math.round((Number(kmTo) || 0) * BIKE_RATE), bikeBack = Math.round((Number(kmBack) || 0) * BIKE_RATE);
@@ -1438,7 +1441,7 @@ function ExpenseForm({ staff, date, row, onClose, onSaved }) {
   const submit = async e => {
     e.preventDefault(); setErr(null);
     if (none) {
-      if (!note.trim()) { setErr(staff.submitted_by ? "Write why there is no travel cost (e.g. went with the designer)." : "Write who you travelled with (e.g. went with Rakesh on his bike)."); return; }
+      if (!note.trim()) { setErr(zeroCost ? "Write a comment, e.g. No cost." : staff.submitted_by ? "Write why there is no travel cost (e.g. went with the designer)." : "Write who you travelled with (e.g. went with Rakesh on his bike)."); return; }
     } else {
       if (!usedTo && !usedBack) { setErr(autoAmt ? "Attach the Rapido invoice and payment screenshot for at least one trip." : "Enter the fare or the km for at least one trip."); return; }
       if ((legTo === "bike" && Number(kmTo) > 150) || (legBack === "bike" && Number(kmBack) > 150)) { setErr("That is more than 150 km one way — please check the kilometres."); return; }
@@ -1520,9 +1523,9 @@ function ExpenseForm({ staff, date, row, onClose, onSaved }) {
         </div></div>}
         <div className={`p-4 space-y-4 ${checked ? "hidden" : ""}`}>
           {canNone && <div className="grid grid-cols-2 gap-2">
-            {[[false, canBike ? "🚕 / 🏍 Add travel" : "🚕 Add travel"], [true, staff.submitted_by ? "🚫 No travel cost" : "🤝 Went with a colleague"]].map(([v, l]) => <button type="button" key={String(v)} onClick={() => setNone(v)} className={`py-3 rounded-lg border text-sm font-semibold ${none === v ? "bg-gray-900 text-white border-gray-900" : "bg-white text-gray-700 border-gray-300"}`}>{l}</button>)}
+            {[[false, canBike ? "🚕 / 🏍 Add travel" : "🚕 Add travel"], [true, zeroCost ? "₹0 · No cost" : staff.submitted_by ? "🚫 No travel cost" : "🤝 Went with a colleague"]].map(([v, l]) => <button type="button" key={String(v)} onClick={() => setNone(v)} className={`py-3 rounded-lg border text-sm font-semibold ${none === v ? "bg-gray-900 text-white border-gray-900" : "bg-white text-gray-700 border-gray-300"}`}>{l}</button>)}
           </div>}
-          {none && <div className="text-sm text-gray-700 bg-amber-50 border border-amber-200 rounded-lg p-3">{staff.submitted_by ? "No cost will be recorded for this visit, and it will leave Bills pending. Write the reason below." : "Nothing will be paid to you for this visit — your colleague claims the travel. Write who you went with below."}</div>}
+          {none && <div className="text-sm text-gray-700 bg-amber-50 border border-amber-200 rounded-lg p-3">{zeroCost ? "₹0 will be saved for this meeting and it will leave Bills pending. No bills are needed." : staff.submitted_by ? "No cost will be recorded for this visit, and it will leave Bills pending. Write the reason below." : "Nothing will be paid to you for this visit — your colleague claims the travel. Write who you went with below."}</div>}
           {!none && <>
             {leg("Office → customer", legTo, setLegTo, kmTo, setKmTo, bikeTo, fareTo, setFareTo, filesTo, setFilesTo, aiCheck ? "Rapido invoice — to customer" : "Invoices — to customer", payTo, setPayTo, "Payment screenshot — to customer")}
             {leg("Customer → office", legBack, setLegBack, kmBack, setKmBack, bikeBack, fareBack, setFareBack, filesBack, setFilesBack, aiCheck ? "Rapido invoice — return trip" : "Invoices — return trip", payBack, setPayBack, "Payment screenshot — return trip")}
@@ -1547,12 +1550,12 @@ function ExpenseForm({ staff, date, row, onClose, onSaved }) {
                 <input value={foodNote} onChange={e => setFoodNote(e.target.value)} placeholder="Note (optional) — e.g. lunch at site" className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm bg-white" />
                 <div className="text-[11px] text-gray-500">Paid back with this bill. Counted as food cost, not travel.{aiCheck ? " 🤖 The AI also checks the amount on the food bill." : ""}</div>
               </div>}
-          <label className="block"><span className="text-xs uppercase tracking-wider text-gray-500 font-semibold">{none ? "Reason (required)" : "Note (optional)"}</span>
-            <input value={note} onChange={e => setNote(e.target.value)} placeholder={none ? (staff.submitted_by ? "e.g. went with the designer in her cab" : "e.g. went with Rakesh on his bike") : ""} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-3 text-base" /></label>
+          <label className="block"><span className="text-xs uppercase tracking-wider text-gray-500 font-semibold">{none ? (zeroCost ? "Comment (required)" : "Reason (required)") : "Note (optional)"}</span>
+            <input value={note} onChange={e => setNote(e.target.value)} placeholder={none ? (zeroCost ? "No cost" : staff.submitted_by ? "e.g. went with the designer in her cab" : "e.g. went with Rakesh on his bike") : ""} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-3 text-base" /></label>
           <div className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg p-3">Total: <b>{autoAmt && ((legTo === "cab" && usedTo) || (legBack === "cab" && usedBack)) ? (amtTo + amtBack > 0 ? `${inr(amtTo + amtBack)} + amount from the screenshots` : "read from the payment screenshots") : inr(amtTo + amtBack)}</b>{food > 0 && <> + food <b>{inr(food)}</b></>}{none ? " · no travel cost" : <>{anyBike ? ` · ${((legTo === "bike" && usedTo ? Number(kmTo) : 0) + (legBack === "bike" && usedBack ? Number(kmBack) : 0))} km by bike` : ""} · {method}</>}</div>
         </div>
         <div className={`sticky bottom-0 bg-white border-t border-gray-200 p-4 pb-safe ${checked ? "hidden" : ""}`}>
-          <button disabled={busy} className="w-full py-3 rounded-lg bg-blue-600 text-white font-semibold disabled:opacity-60">{busy ? (nImages ? `Uploading ${nImages} image${nImages === 1 ? "" : "s"}…` : "Saving…") : none ? "Save — no travel cost" : "Submit expense"}</button>
+          <button disabled={busy} className="w-full py-3 rounded-lg bg-blue-600 text-white font-semibold disabled:opacity-60">{busy ? (nImages ? `Uploading ${nImages} image${nImages === 1 ? "" : "s"}…` : "Saving…") : none ? (zeroCost && food === 0 ? "Submit ₹0 — no cost" : "Save — no travel cost") : "Submit expense"}</button>
         </div>
       </form>
     </div>
